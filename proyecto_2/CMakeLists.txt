@@ -68,6 +68,21 @@ add_executable(sobel_simd
 
 target_link_libraries(sobel_simd PRIVATE sobel_simd_core)
 
+add_library(sobel_fpga_lib STATIC
+    src/fpga/sobel_fpga.cpp
+)
+
+target_link_libraries(sobel_fpga_lib PUBLIC
+    sobel_core
+    $<$<BOOL:${WIN32}>:ws2_32>
+)
+
+add_executable(sobel_fpga
+    src/fpga/main_fpga.cpp
+)
+
+target_link_libraries(sobel_fpga PRIVATE sobel_fpga_lib sobel_simd_core)
+
 enable_testing()
 
 add_executable(test_sobel_sequential
