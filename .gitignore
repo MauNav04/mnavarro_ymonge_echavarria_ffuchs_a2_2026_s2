@@ -79,6 +79,12 @@ stress_coarse_grained
 test_coarse_grained
 heat2d_comments.diff
 
+# Proyecto 2: permitir metricas ordenadas (CSVs y graficas) en el repositorio
+!proyecto_2/metricas/
+!proyecto_2/metricas/**/*.csv
+!proyecto_2/metricas/graficas/*.png
+!proyecto_2/metricas/graficas/*.txt
+
 # contexto 
 proyecto_2/contexto
 

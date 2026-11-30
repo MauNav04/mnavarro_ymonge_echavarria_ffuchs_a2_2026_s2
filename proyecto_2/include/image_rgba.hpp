@@ -104,13 +104,53 @@ ImageRGBA make_isolated_channel_image(int width, int height, int channel, uint8_
 ImageRGBA make_deterministic_pattern(int width, int height, uint32_t seed = 42);
 
 /**
+ * @brief Carga una imagen real desde disco a RGBA32 en su resolución nativa.
+ *
+ * En Windows soporta nativamente JPG, JPEG, PNG, BMP, TIF y GIF mediante
+ * Windows Imaging Component (WIC), además de PPM binario (P6).
+ * En Linux/macOS soporta PPM (P6) y BMP (24/32 bits sin comprimir).
+ * @throws std::runtime_error si el archivo no existe o no puede decodificarse.
+ */
+ImageRGBA load_image(const std::string& path);
+
+/**
+ * @brief Resuelve una ruta o nombre de archivo buscándolo en disco o en `images/input/`.
+ * @throws std::runtime_error si el archivo no existe.
+ */
+std::string resolve_input_image_path(const std::string& input_arg);
+
+/**
+ * @brief Retorna el nombre base sin extensión ni directorio (ej. `images/input/ciudad.jpg` -> `ciudad`).
+ */
+std::string image_stem(const std::string& path);
+
+/**
+ * @brief Limpia imágenes de salida (en `images/output/` del backend) y CSVs previos
+ *        (en `metricas/<backend>/`) correspondientes únicamente al backend indicado.
+ */
+void clean_backend_outputs(const std::string& backend_tag);
+
+/**
+ * @brief Asegura el directorio `images/output/` y retorna `images/output/<stem>_<backend>.png`.
+ */
+std::string make_output_image_path(const std::string& stem, const std::string& backend_tag);
+
+/**
+ * @brief Asegura el directorio `metricas/<backend>/` y retorna `metricas/<backend>/<filename>`.
+ */
+std::string make_metrics_csv_path(const std::string& backend_tag, const std::string& filename);
+
+/**
  * @brief Guarda los canales RGB de una imagen RGBA32 en formato PPM binario (P6) para inspección visual.
  * @return true si el archivo se escribió correctamente.
  */
 bool save_ppm(const std::string& path, const ImageRGBA& img);
 
 /**
- * @brief Guarda una imagen RGBA32 en formato PNG estándar (sin dependencias externas).
+ * @brief Guarda una imagen RGBA32 en formato PNG estándar.
+ *
+ * En Windows utiliza WIC para generar PNG comprimido liviano; si falla o en
+ * otros sistemas operativos, usa el codificador PNG nativo sin dependencias.
  * @return true si el archivo se escribió correctamente.
  */
 bool save_png(const std::string& path, const ImageRGBA& img);

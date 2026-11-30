@@ -1,0 +1,2 @@
+source,resolution,width,height,pixels,backend,warmup,runs,simd_mean_ms,simd_min_ms,simd_std_ms,throughput_mpx_s,seq_mean_ms,speedup_vs_seq,exact_match,checksum_fnv1a
+gtr_HQ,3240x2160,3240,2160,6998400,AVX2 (256-bit),1,5,5.406340,5.162500,0.231134,1294.480184,59.962780,11.091197,1,0x3660f6ad16b94cde

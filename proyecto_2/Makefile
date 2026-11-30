@@ -15,6 +15,7 @@ ifeq ($(OS),Windows_NT)
 	RM_F       = if exist "$(subst /,\,$(1))" del /Q "$(subst /,\,$(1))"
 	RUN_BIN    = $(subst /,\,$(1))
 	DL_FLAGS  :=
+	IMG_FLAGS := -lole32 -lwindowscodecs
 	NET_FLAGS := -lws2_32
 else
 	EXE       :=
@@ -23,6 +24,7 @@ else
 	RM_F       = rm -f $(1)
 	RUN_BIN    = ./$(1)
 	DL_FLAGS  := -ldl
+	IMG_FLAGS :=
 	NET_FLAGS :=
 endif
 
@@ -70,16 +72,16 @@ $(OUT_DIR)/sobel_simd.o: src/simd/sobel_simd.cpp include/sobel_simd.hpp include/
 	$(CXX) $(CXXFLAGS) $(SIMD_FLAGS) -c $< -o $@
 
 $(SEQ_BIN): src/secuencial/main.cpp $(CORE_OBJS) | $(OUT_DIR)
-	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) $(LDFLAGS) -o $@
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) $(LDFLAGS) -o $@ $(IMG_FLAGS)
 
 $(SIMD_BIN): src/simd/main_simd.cpp $(CORE_OBJS) $(SIMD_OBJS) | $(OUT_DIR)
-	$(CXX) $(CXXFLAGS) $(SIMD_FLAGS) $< $(CORE_OBJS) $(SIMD_OBJS) $(LDFLAGS) -o $@
+	$(CXX) $(CXXFLAGS) $(SIMD_FLAGS) $< $(CORE_OBJS) $(SIMD_OBJS) $(LDFLAGS) -o $@ $(IMG_FLAGS)
 
 $(TEST_BIN): tests/test_sobel_sequential.cpp $(CORE_OBJS) | $(OUT_DIR)
-	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) $(LDFLAGS) -o $@
+	$(CXX) $(CXXFLAGS) $< $(CORE_OBJS) $(LDFLAGS) -o $@ $(IMG_FLAGS)
 
 $(TEST_SIMD_BIN): tests/test_sobel_simd.cpp $(CORE_OBJS) $(SIMD_OBJS) | $(OUT_DIR)
-	$(CXX) $(CXXFLAGS) $(SIMD_FLAGS) $< $(CORE_OBJS) $(SIMD_OBJS) $(LDFLAGS) -o $@
+	$(CXX) $(CXXFLAGS) $(SIMD_FLAGS) $< $(CORE_OBJS) $(SIMD_OBJS) $(LDFLAGS) -o $@ $(IMG_FLAGS)
 
 $(OUT_DIR)/opencl_loader.o: src/gpu/opencl_loader.cpp src/gpu/opencl_loader.hpp | $(OUT_DIR)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -88,16 +90,16 @@ $(OUT_DIR)/sobel_gpu.o: src/gpu/sobel_gpu.cpp include/sobel_gpu.hpp include/imag
 	$(CXX) $(CXXFLAGS) -Isrc/gpu -c $< -o $@
 
 $(GPU_BIN): src/gpu/main_gpu.cpp $(GPU_OBJS) $(SIMD_OBJS) $(CORE_OBJS) | $(OUT_DIR)
-	$(CXX) $(CXXFLAGS) -Isrc/gpu $< $(GPU_OBJS) $(SIMD_OBJS) $(CORE_OBJS) -o $@ $(DL_FLAGS)
+	$(CXX) $(CXXFLAGS) -Isrc/gpu $< $(GPU_OBJS) $(SIMD_OBJS) $(CORE_OBJS) -o $@ $(DL_FLAGS) $(IMG_FLAGS)
 
 $(TEST_GPU_BIN): tests/test_sobel_gpu.cpp $(GPU_OBJS) $(CORE_OBJS) | $(OUT_DIR)
-	$(CXX) $(CXXFLAGS) -Isrc/gpu $< $(GPU_OBJS) $(CORE_OBJS) -o $@ $(DL_FLAGS)
+	$(CXX) $(CXXFLAGS) -Isrc/gpu $< $(GPU_OBJS) $(CORE_OBJS) -o $@ $(DL_FLAGS) $(IMG_FLAGS)
 
 $(OUT_DIR)/sobel_fpga.o: src/fpga/sobel_fpga.cpp include/sobel_fpga.hpp include/image_rgba.hpp | $(OUT_DIR)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(FPGA_BIN): src/fpga/main_fpga.cpp $(FPGA_OBJS) $(SIMD_OBJS) $(CORE_OBJS) | $(OUT_DIR)
-	$(CXX) $(CXXFLAGS) $< $(FPGA_OBJS) $(SIMD_OBJS) $(CORE_OBJS) $(LDFLAGS) -o $@ $(NET_FLAGS)
+	$(CXX) $(CXXFLAGS) $< $(FPGA_OBJS) $(SIMD_OBJS) $(CORE_OBJS) $(LDFLAGS) -o $@ $(NET_FLAGS) $(IMG_FLAGS)
 
 test: $(TEST_BIN)
 test: $(TEST_BIN) $(TEST_SIMD_BIN)
@@ -126,7 +128,7 @@ validate: $(GPU_BIN)
 	$(call RUN_BIN,$(GPU_BIN)) --validate
 
 benchmark: $(GPU_BIN)
-	$(call RUN_BIN,$(GPU_BIN)) --benchmark --csv $(OUT_DIR)/benchmark_results
+	$(call RUN_BIN,$(GPU_BIN)) --benchmark --csv metricas/gpu/benchmark_gpu
 
 simd: $(SIMD_BIN)
 	$(call RUN_BIN,$(SIMD_BIN))
@@ -141,7 +143,7 @@ fpga-validate: $(FPGA_BIN)
 	$(call RUN_BIN,$(FPGA_BIN)) --validate
 
 fpga-benchmark: $(FPGA_BIN)
-	$(call RUN_BIN,$(FPGA_BIN)) --benchmark --csv $(OUT_DIR)/benchmark_fpga.csv
+	$(call RUN_BIN,$(FPGA_BIN)) --benchmark --csv metricas/fpga/benchmark_fpga.csv
 
 fpga-mock: $(FPGA_BIN)
 	$(call RUN_BIN,$(FPGA_BIN)) --mock-tile-test

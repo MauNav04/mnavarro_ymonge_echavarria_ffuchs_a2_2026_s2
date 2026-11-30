@@ -1,0 +1,23 @@
+========================================================================================
+ RESUMEN CONSOLIDADO DE METRICAS — SOBEL RGBA32 (gtr_HQ | 3240x2160)
+========================================================================================
+Fuentes CSV leidas:
+  - seq  : C:\mnavarro_ymonge_echavarria_ffuchs_a2_2026_s2\proyecto_2\metricas\seq\gtr_HQ_seq.csv
+  - simd : C:\mnavarro_ymonge_echavarria_ffuchs_a2_2026_s2\proyecto_2\metricas\simd\gtr_HQ_simd.csv
+  - gpu  : C:\mnavarro_ymonge_echavarria_ffuchs_a2_2026_s2\proyecto_2\metricas\gpu\gtr_HQ_gpu.csv
+  - fpga : C:\mnavarro_ymonge_echavarria_ffuchs_a2_2026_s2\proyecto_2\metricas\fpga\gtr_HQ_fpga.csv
+
+Arquitectura         Resolucion   Computo(ms)    Total(ms)   Q(MPix/s)    S_comp  px/ciclo   Match
+------------------------------------------------------------------------------------------------
+CPU Secuencial       3240x2160        61.2981       61.298       114.2     1.00x      0.03   EXACT
+CPU SIMD (AVX2)      3240x2160         5.4063        5.406      1294.5    11.34x      0.34   EXACT
+GPU Naive            3240x2160         0.1858        5.771     37675.7   330.00x       N/A   EXACT
+GPU Tiled 18x18      3240x2160         0.2052        6.788     34103.7   298.71x       N/A   EXACT
+FPGA 4-Lane (100 MHz) 3240x2160        24.0813   640610.298       290.6     2.55x      2.91   EXACT
+
+Recursos FPGA (Quartus Prime 20.1.1 — Cyclone V 5CSEMA5F31C6):
+  - ALMs       : 1,293 / 32,070 (4.03%)
+  - Registros  : 2,061
+  - M10K BRAM  : 244 / 397 (61.46%) | 2,019,328 bits (49.67%)
+  - DSP Blocks : 1 / 87 (1.15%) (0 DSPs en los 4 nucleos Sobel)
+  - PLL        : 1 / 6 (50 -> 100 MHz) | Fmax = 105.3 MHz | Slack = +0.505 ns
