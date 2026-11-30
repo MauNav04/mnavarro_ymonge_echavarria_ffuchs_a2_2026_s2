@@ -1,0 +1,37 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "windows",
+      "displayName": "Windows MinGW Release",
+      "description": "Configura proyecto_2 en Windows usando MinGW Makefiles y Release (-O3 -mavx2)",
+      "generator": "MinGW Makefiles",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "INPUT_IMAGE": "neon_city_4k.jpg"
+      }
+    },
+    {
+      "name": "linux",
+      "displayName": "Linux Release",
+      "description": "Configura proyecto_2 en Linux usando Unix Makefiles y Release",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "INPUT_IMAGE": "neon_city_4k.jpg"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows",
+      "configurePreset": "windows"
+    },
+    {
+      "name": "linux",
+      "configurePreset": "linux"
+    }
+  ]
+}

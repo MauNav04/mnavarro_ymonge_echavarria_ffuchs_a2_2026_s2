@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
@@ -17,7 +18,10 @@ struct CliOptions {
     int height = 0;
     int runs = 5;
     int warmup = 1;
+    std::string input_image;
     std::string save_prefix;
+    std::string csv_path;
+    bool no_clean = false;
     bool show_help = false;
 };
 
@@ -26,16 +30,30 @@ struct Resolution {
     int height;
 };
 
+struct BenchRow {
+    std::string label;
+    int width = 0;
+    int height = 0;
+    double mean_ms = 0.0;
+    double min_ms = 0.0;
+    double std_ms = 0.0;
+    double mpixels_per_sec = 0.0;
+    uint64_t checksum = 0;
+};
+
 void print_usage(const char* prog) {
     std::cout << "Uso: " << prog << " [opciones]\n"
-              << "  Sin --width/--height ejecuta la bateria del Avance 1: "
-              << "512x512, 1920x1080 y 3840x2160.\n\n"
+              << "  Sin --input ni --width/--height ejecuta la bateria: 512x512, 1920x1080 y 3840x2160.\n\n"
               << "Opciones:\n"
-              << "  --width <W>       Ancho de imagen personalizado\n"
-              << "  --height <H>      Alto de imagen personalizado\n"
+              << "  --input <archivo> Imagen real (nombre en images/input/ o ruta completa)\n"
+              << "                    Guarda en images/output/<nombre>_seq.png y metricas/seq/<nombre>_seq.csv\n"
+              << "  --width <W>       Ancho de imagen sintetica personalizado\n"
+              << "  --height <H>      Alto de imagen sintetica personalizado\n"
               << "  --runs <N>        Repeticiones medidas (default: 5)\n"
               << "  --warmup <K>      Corridas de calentamiento (default: 1)\n"
-              << "  --save <prefijo>  Guarda <prefijo>_input.png y <prefijo>_output.png\n"
+              << "  --csv <ruta>      Exporta CSV en ruta explicita (default: metricas/seq/...)\n"
+              << "  --save <prefijo>  Guarda <prefijo>_input.png y <prefijo>_output.png (modo sintetico)\n"
+              << "  --no-clean        No elimina salidas previas de seq antes de escribir\n"
               << "  --help            Muestra esta ayuda\n";
 }
 
@@ -53,6 +71,10 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
         if (arg == "--help" || arg == "-h") {
             opts.show_help = true;
             return true;
+        } else if (arg == "--input") {
+            const char* v = need_val(arg);
+            if (!v) return false;
+            opts.input_image = v;
         } else if (arg == "--width") {
             const char* v = need_val(arg);
             if (!v) return false;
@@ -73,6 +95,12 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
             const char* v = need_val(arg);
             if (!v) return false;
             opts.save_prefix = v;
+        } else if (arg == "--csv") {
+            const char* v = need_val(arg);
+            if (!v) return false;
+            opts.csv_path = v;
+        } else if (arg == "--no-clean") {
+            opts.no_clean = true;
         } else {
             std::cerr << "Argumento desconocido: " << arg << "\n";
             return false;
@@ -99,10 +127,8 @@ uint64_t fnv1a_checksum(const sobel::ImageRGBA& img) {
     return hash;
 }
 
-void run_benchmark(int width, int height, int warmup, int runs, const std::string& save_prefix) {
-    const sobel::ImageRGBA input = sobel::make_deterministic_pattern(width, height, 42);
-    sobel::ImageRGBA output(width, height);
-
+BenchRow run_case(const sobel::ImageRGBA& input, sobel::ImageRGBA& output,
+                  const std::string& label, int warmup, int runs) {
     for (int w = 0; w < warmup; ++w) {
         sobel::sobel_sequential_into(input, output);
     }
@@ -114,8 +140,7 @@ void run_benchmark(int width, int height, int warmup, int runs, const std::strin
         const auto t0 = std::chrono::steady_clock::now();
         sobel::sobel_sequential_into(input, output);
         const auto t1 = std::chrono::steady_clock::now();
-        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        times_ms.push_back(ms);
+        times_ms.push_back(std::chrono::duration<double, std::milli>(t1 - t0).count());
     }
 
     const double sum_ms = std::accumulate(times_ms.begin(), times_ms.end(), 0.0);
@@ -131,29 +156,49 @@ void run_benchmark(int width, int height, int warmup, int runs, const std::strin
         ? std::sqrt(sq_diff_sum / static_cast<double>(runs - 1))
         : 0.0;
 
-    const double pixels = static_cast<double>(width) * static_cast<double>(height);
+    const double pixels = static_cast<double>(input.width) * static_cast<double>(input.height);
     const double mpixels_per_sec = (pixels / (mean_ms / 1000.0)) / 1e6;
-    const uint64_t checksum = fnv1a_checksum(output);
 
-    std::cout << std::left << std::setw(12) << (std::to_string(width) + "x" + std::to_string(height))
+    BenchRow row{};
+    row.label = label;
+    row.width = input.width;
+    row.height = input.height;
+    row.mean_ms = mean_ms;
+    row.min_ms = min_ms;
+    row.std_ms = std_ms;
+    row.mpixels_per_sec = mpixels_per_sec;
+    row.checksum = fnv1a_checksum(output);
+
+    std::cout << std::left << std::setw(12) << (std::to_string(row.width) + "x" + std::to_string(row.height))
               << std::right << std::fixed << std::setprecision(3)
-              << std::setw(12) << mean_ms
-              << std::setw(12) << min_ms
-              << std::setw(12) << std_ms
-              << std::setw(14) << mpixels_per_sec
-              << "   0x" << std::hex << std::setw(16) << std::setfill('0') << checksum
+              << std::setw(12) << row.mean_ms
+              << std::setw(12) << row.min_ms
+              << std::setw(12) << row.std_ms
+              << std::setw(14) << row.mpixels_per_sec
+              << "   0x" << std::hex << std::setw(16) << std::setfill('0') << row.checksum
               << std::dec << std::setfill(' ') << "\n";
+    return row;
+}
 
-    if (!save_prefix.empty()) {
-        const std::string tag = std::to_string(width) + "x" + std::to_string(height);
-        const std::string in_path = save_prefix + "_" + tag + "_input.png";
-        const std::string out_path = save_prefix + "_" + tag + "_output.png";
-        if (sobel::save_png(in_path, input) && sobel::save_png(out_path, output)) {
-            std::cout << "  -> Guardado: " << in_path << " y " << out_path << "\n";
-        } else {
-            std::cerr << "  -> Error al guardar PNG con prefijo " << save_prefix << "\n";
-        }
+void write_seq_csv(const std::string& path, const std::vector<BenchRow>& rows, int warmup, int runs) {
+    std::ofstream csv(path);
+    if (!csv) {
+        std::cerr << "[WARN] No se pudo escribir CSV en: " << path << "\n";
+        return;
     }
+    csv << "source,resolution,width,height,pixels,variant,warmup,runs,"
+           "mean_ms,min_ms,std_ms,throughput_mpx_s,checksum_fnv1a\n";
+    for (const auto& r : rows) {
+        const std::size_t px = static_cast<std::size_t>(r.width) * static_cast<std::size_t>(r.height);
+        csv << r.label << "," << r.width << "x" << r.height << ","
+            << r.width << "," << r.height << "," << px << ",seq,"
+            << warmup << "," << runs << ","
+            << std::fixed << std::setprecision(6)
+            << r.mean_ms << "," << r.min_ms << "," << r.std_ms << ","
+            << r.mpixels_per_sec << ",0x" << std::hex << std::setw(16) << std::setfill('0')
+            << r.checksum << std::dec << "\n";
+    }
+    std::cout << "  -> CSV guardado   : " << path << "\n";
 }
 
 }  // namespace
@@ -169,27 +214,82 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    std::vector<Resolution> targets;
-    if (opts.width > 0 && opts.height > 0) {
-        targets.push_back({opts.width, opts.height});
-    } else {
-        targets = {{512, 512}, {1920, 1080}, {3840, 2160}};
-    }
+    try {
+        if (!opts.input_image.empty()) {
+            const std::string in_path = sobel::resolve_input_image_path(opts.input_image);
+            const std::string stem = sobel::image_stem(in_path);
+            const sobel::ImageRGBA input = sobel::load_image(in_path);
+            sobel::ImageRGBA output(input.width, input.height);
 
-    std::cout << "=== Sobel RGBA32 Sequential Baseline ===\n"
-              << "Warmup: " << opts.warmup << " | Runs: " << opts.runs << "\n\n";
+            if (!opts.no_clean) {
+                sobel::clean_backend_outputs("seq");
+            }
 
-    std::cout << std::left << std::setw(12) << "Resolucion"
-              << std::right
-              << std::setw(12) << "Mean (ms)"
-              << std::setw(12) << "Min (ms)"
-              << std::setw(12) << "Std (ms)"
-              << std::setw(14) << "Q (MPix/s)"
-              << "   " << std::left << "Checksum (FNV-1a)\n";
-    std::cout << std::string(81, '-') << "\n";
+            std::cout << "=== Sobel RGBA32 Sequential Baseline (Imagen Real) ===\n"
+                      << "Entrada : " << in_path << " (" << input.width << "x" << input.height << ")\n"
+                      << "Warmup  : " << opts.warmup << " | Runs: " << opts.runs << "\n\n";
 
-    for (const auto& res : targets) {
-        run_benchmark(res.width, res.height, opts.warmup, opts.runs, opts.save_prefix);
+            std::cout << std::left << std::setw(12) << "Resolucion"
+                      << std::right << std::setw(12) << "Mean (ms)" << std::setw(12) << "Min (ms)"
+                      << std::setw(12) << "Std (ms)" << std::setw(14) << "Q (MPix/s)"
+                      << "   Checksum (FNV-1a)\n"
+                      << std::string(81, '-') << "\n";
+
+            const BenchRow row = run_case(input, output, stem, opts.warmup, opts.runs);
+
+            const std::string out_png = sobel::make_output_image_path(stem, "seq");
+            if (sobel::save_png(out_png, output)) {
+                std::cout << "  -> Imagen guardada: " << out_png << "\n";
+            } else {
+                std::cerr << "[ERROR] No se pudo guardar " << out_png << "\n";
+                return 1;
+            }
+
+            const std::string csv_path = opts.csv_path.empty()
+                ? sobel::make_metrics_csv_path("seq", stem + "_seq.csv")
+                : opts.csv_path;
+            write_seq_csv(csv_path, {row}, opts.warmup, opts.runs);
+            return 0;
+        }
+
+        std::vector<Resolution> targets;
+        if (opts.width > 0 && opts.height > 0) {
+            targets.push_back({opts.width, opts.height});
+        } else {
+            targets = {{512, 512}, {1920, 1080}, {3840, 2160}};
+        }
+
+        std::cout << "=== Sobel RGBA32 Sequential Baseline ===\n"
+                  << "Warmup: " << opts.warmup << " | Runs: " << opts.runs << "\n\n";
+
+        std::cout << std::left << std::setw(12) << "Resolucion"
+                  << std::right << std::setw(12) << "Mean (ms)" << std::setw(12) << "Min (ms)"
+                  << std::setw(12) << "Std (ms)" << std::setw(14) << "Q (MPix/s)"
+                  << "   Checksum (FNV-1a)\n"
+                  << std::string(81, '-') << "\n";
+
+        std::vector<BenchRow> rows;
+        for (const auto& res : targets) {
+            const sobel::ImageRGBA input = sobel::make_deterministic_pattern(res.width, res.height, 42);
+            sobel::ImageRGBA output(res.width, res.height);
+            rows.push_back(run_case(input, output, "synthetic", opts.warmup, opts.runs));
+
+            if (!opts.save_prefix.empty()) {
+                const std::string tag = std::to_string(res.width) + "x" + std::to_string(res.height);
+                const std::string in_png = opts.save_prefix + "_" + tag + "_input.png";
+                const std::string out_png = opts.save_prefix + "_" + tag + "_output.png";
+                if (sobel::save_png(in_png, input) && sobel::save_png(out_png, output)) {
+                    std::cout << "  -> Guardado: " << in_png << " y " << out_png << "\n";
+                }
+            }
+        }
+
+        if (!opts.csv_path.empty()) {
+            write_seq_csv(opts.csv_path, rows, opts.warmup, opts.runs);
+        }
+    } catch (const std::exception& ex) {
+        std::cerr << "[ERROR] " << ex.what() << "\n";
+        return 1;
     }
 
     return 0;

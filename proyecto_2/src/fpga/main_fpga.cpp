@@ -41,7 +41,6 @@ double measure_simd_ms(const sobel::ImageRGBA& in, sobel::ImageRGBA& out, int ru
 }
 
 // Emulador offline de un tile FPGA (ejecuta sobel_sequential + formula exacta de ciclos)
-// Util para validar matematicamente el motor de tiling con halo sin requerir la placa.
 sobel::FpgaTileResponse mock_fpga_tile(int tile_w, int tile_h,
                                        const std::vector<uint8_t>& packed_in) {
     const int wpr = (tile_w + 3) / 4;
@@ -58,7 +57,7 @@ sobel::FpgaTileResponse mock_fpga_tile(int tile_w, int tile_h,
     const sobel::ImageRGBA tile_out = sobel::sobel_sequential(tile_img);
 
     sobel::FpgaTileResponse resp{};
-    resp.status_reg = 0x00000068U;  // ST_DONE (bit 3)
+    resp.status_reg = 0x00000068U;
     resp.cycles = static_cast<uint32_t>((tile_h + 1) * (wpr + 1) + 4);
     resp.packed_out.assign(static_cast<std::size_t>(tile_h) * row_bytes_pad, 0);
     for (int y = 0; y < tile_h; ++y) {
@@ -165,7 +164,8 @@ int run_validation_suite(sobel::SobelFpgaClient& client) {
     return failures == 0 ? 0 : 1;
 }
 
-int run_benchmark(sobel::SobelFpgaClient& client, const std::string& csv_path, bool full_res) {
+int run_benchmark(sobel::SobelFpgaClient& client, const std::string& csv_path,
+                  bool full_res, bool no_clean) {
     struct Res { int w; int h; };
     std::vector<Res> resolutions = {
         {64, 64},
@@ -176,6 +176,14 @@ int run_benchmark(sobel::SobelFpgaClient& client, const std::string& csv_path, b
         resolutions.push_back({1920, 1080});
         resolutions.push_back({3840, 2160});
     }
+
+    if (!no_clean) {
+        sobel::clean_backend_outputs("fpga");
+    }
+
+    const std::string final_csv = csv_path.empty()
+        ? sobel::make_metrics_csv_path("fpga", "benchmark_fpga.csv")
+        : csv_path;
 
     std::cout << "=== Benchmark Real: Secuencial vs SIMD vs FPGA 4-Lane ("
               << client.clock_mhz() << " MHz) ===\n";
@@ -190,10 +198,9 @@ int run_benchmark(sobel::SobelFpgaClient& client, const std::string& csv_path, b
               << std::setw(9) << "Match" << "\n";
     std::cout << std::string(98, '-') << "\n";
 
-    std::ofstream csv;
-    if (!csv_path.empty()) {
-        csv.open(csv_path);
-        csv << "resolution,width,height,pixels,tiles,clock_mhz,seq_ms,simd_ms,"
+    std::ofstream csv(final_csv);
+    if (csv) {
+        csv << "source,resolution,width,height,pixels,tiles,clock_mhz,seq_ms,simd_ms,"
                "fpga_compute_ms,fpga_h2d_ms,fpga_d2h_ms,fpga_total_ms,fpga_cycles,"
                "speedup_hw_vs_seq,throughput_hw_mpx_s,efficiency_hw_4lane,exact_match\n";
     }
@@ -230,7 +237,7 @@ int run_benchmark(sobel::SobelFpgaClient& client, const std::string& csv_path, b
                   << std::setw(9) << (diff.exact_match() ? "EXACT" : "DIFF") << "\n";
 
         if (csv) {
-            csv << res_str << "," << r.w << "," << r.h << "," << pixels << ","
+            csv << "synthetic," << res_str << "," << r.w << "," << r.h << "," << pixels << ","
                 << t.tile_count << "," << t.clock_mhz << ","
                 << std::fixed << std::setprecision(6)
                 << seq_ms << "," << simd_ms << ","
@@ -244,21 +251,22 @@ int run_benchmark(sobel::SobelFpgaClient& client, const std::string& csv_path, b
         }
     }
 
-    if (!csv_path.empty()) {
-        std::cout << "\nCSV exportado en: " << csv_path << "\n";
-    }
+    std::cout << "\n  -> CSV guardado: " << final_csv << "\n";
     return failures == 0 ? 0 : 1;
 }
 
 void print_usage() {
     std::cout << "Uso: sobel_fpga [opciones]\n"
+              << "  --input <archivo>      Procesa imagen real en resolucion nativa (images/input/<archivo> o ruta)\n"
+              << "                         Guarda images/output/<nombre>_fpga.png y metricas/fpga/<nombre>_fpga.csv\n"
               << "  --validate             Ejecuta bateria de 14 pruebas bit a bit en la DE1-SoC\n"
-              << "  --benchmark            Mide Seq vs SIMD vs FPGA (64x64, 256x256, 512x512)\n"
+              << "  --benchmark            Mide Seq vs SIMD vs FPGA (64x64, 256x256, 512x512) -> metricas/fpga/\n"
               << "  --full-res             Incluye 1920x1080 y 3840x2160 en --benchmark\n"
-              << "  --csv <archivo.csv>    Exporta tabla de benchmark a CSV\n"
-              << "  --width W --height H   Ejecuta una resolucion puntual y valida contra Seq\n"
-              << "  --save <prefijo>       Guarda PNGs de entrada y salida FPGA\n"
+              << "  --csv <archivo.csv>    Ruta explicita del CSV de salida\n"
+              << "  --width W --height H   Ejecuta una resolucion sintetica puntual y valida contra Seq\n"
+              << "  --save <prefijo>       Guarda PNGs de entrada y salida FPGA (modo sintetico)\n"
               << "  --mock-tile-test       Valida el motor de tiling (hasta 4K) sin placa fisica\n"
+              << "  --no-clean             No elimina salidas previas de fpga antes de escribir\n"
               << "  --port <p>             Puerto TCP del servidor Tcl (default: 2540)\n"
               << "  --no-autostart         No lanza quartus_stp.exe automaticamente\n"
               << "  --quartus-stp <ruta>   Ruta explicita a quartus_stp.exe\n"
@@ -274,8 +282,10 @@ int main(int argc, char** argv) {
     bool do_benchmark = false;
     bool do_mock = false;
     bool full_res = false;
+    bool no_clean = false;
     int width = 0;
     int height = 0;
+    std::string input_image;
     std::string save_prefix;
     std::string csv_path;
 
@@ -289,8 +299,12 @@ int main(int argc, char** argv) {
             full_res = true;
         } else if (arg == "--mock-tile-test") {
             do_mock = true;
+        } else if (arg == "--no-clean") {
+            no_clean = true;
         } else if (arg == "--no-autostart") {
             opts.autostart = false;
+        } else if (arg == "--input" && i + 1 < argc) {
+            input_image = argv[++i];
         } else if (arg == "--port" && i + 1 < argc) {
             opts.port = std::stoi(argv[++i]);
         } else if (arg == "--host" && i + 1 < argc) {
@@ -331,7 +345,74 @@ int main(int argc, char** argv) {
             return run_validation_suite(client);
         }
         if (do_benchmark) {
-            return run_benchmark(client, csv_path, full_res);
+            return run_benchmark(client, csv_path, full_res, no_clean);
+        }
+
+        if (!input_image.empty()) {
+            const std::string in_path = sobel::resolve_input_image_path(input_image);
+            const std::string stem = sobel::image_stem(in_path);
+            const sobel::ImageRGBA in = sobel::load_image(in_path);
+
+            if (!no_clean) {
+                sobel::clean_backend_outputs("fpga");
+            }
+
+            sobel::ImageRGBA ref(in.width, in.height);
+            sobel::ImageRGBA simd_tmp(in.width, in.height);
+            const double seq_ms = measure_seq_ms(in, ref, 3);
+            const double simd_ms = measure_simd_ms(in, simd_tmp, 3);
+
+            sobel::ImageRGBA got(in.width, in.height);
+            sobel::FpgaTimingResult t{};
+            sobel::sobel_fpga_into(client, in, got, &t);
+            const sobel::DiffMetrics diff = sobel::compare_images(ref, got);
+
+            const uint64_t pixels = static_cast<uint64_t>(in.width) * static_cast<uint64_t>(in.height);
+            const double s_hw = seq_ms / t.compute_ms;
+            const double q_hw = static_cast<double>(pixels) / (t.compute_ms * 1000.0);
+            const double eff_hw = s_hw / static_cast<double>(sobel::FpgaArchConfig::kLanes);
+
+            std::cout << "=== Sobel RGBA32 FPGA DE1-SoC (Imagen Real) ===\n"
+                      << "  Dispositivo : " << client.device_description() << "\n"
+                      << "  Entrada     : " << in_path << " (" << in.width << "x" << in.height
+                      << ", " << t.tile_count << " tiles)\n"
+                      << "  Ciclos HW   : " << t.total_cycles << " @ " << t.clock_mhz << " MHz\n"
+                      << "  Tiempo HW   : " << std::fixed << std::setprecision(4) << t.compute_ms
+                      << " ms (Q_hw = " << std::setprecision(1) << q_hw << " MPix/s | S_hw = "
+                      << std::setprecision(2) << s_hw << "x vs Seq " << std::setprecision(2) << seq_ms << " ms)\n"
+                      << "  JTAG H2D/D2H: " << std::setprecision(2) << t.h2d_ms << " ms / " << t.d2h_ms << " ms\n"
+                      << "  Total Host  : " << std::setprecision(2) << t.total_ms << " ms\n"
+                      << "  Exactitud   : " << (diff.exact_match() ? "EXACT (max_diff=0)" : "MISMATCH")
+                      << " | MAE=" << std::setprecision(6) << diff.mae << "\n";
+
+            const std::string out_png = sobel::make_output_image_path(stem, "fpga");
+            if (sobel::save_png(out_png, got)) {
+                std::cout << "  -> Imagen guardada: " << out_png << "\n";
+            } else {
+                std::cerr << "[ERROR] No se pudo guardar " << out_png << "\n";
+                return 1;
+            }
+
+            const std::string final_csv = csv_path.empty()
+                ? sobel::make_metrics_csv_path("fpga", stem + "_fpga.csv")
+                : csv_path;
+            std::ofstream csv(final_csv);
+            if (csv) {
+                csv << "source,resolution,width,height,pixels,tiles,clock_mhz,seq_ms,simd_ms,"
+                       "fpga_compute_ms,fpga_h2d_ms,fpga_d2h_ms,fpga_total_ms,fpga_cycles,"
+                       "speedup_hw_vs_seq,throughput_hw_mpx_s,efficiency_hw_4lane,exact_match\n";
+                csv << stem << "," << in.width << "x" << in.height << ","
+                    << in.width << "," << in.height << "," << pixels << ","
+                    << t.tile_count << "," << t.clock_mhz << ","
+                    << std::fixed << std::setprecision(6)
+                    << seq_ms << "," << simd_ms << ","
+                    << t.compute_ms << "," << t.h2d_ms << "," << t.d2h_ms << ","
+                    << t.total_ms << "," << t.total_cycles << ","
+                    << s_hw << "," << q_hw << "," << eff_hw << ","
+                    << (diff.exact_match() ? 1 : 0) << "\n";
+                std::cout << "  -> CSV guardado   : " << final_csv << "\n";
+            }
+            return diff.exact_match() ? 0 : 1;
         }
 
         if (width <= 0 || height <= 0) {

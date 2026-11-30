@@ -46,8 +46,10 @@ struct CliOptions {
     int profile_height = 0;
     int profile_iters = 0;
     bool profile_with_transfers = false;
+    bool no_clean = false;
+    std::string input_image;
     std::string save_prefix;
-    std::string csv_base = "bin/benchmark_results";
+    std::string csv_base = "metricas/gpu/benchmark_gpu";
 };
 
 struct ValidationCase {
@@ -99,6 +101,8 @@ struct SummaryRow {
 void print_usage(const char* prog) {
     std::cout << "Uso: " << prog << " [opciones]\n\n"
               << "Modos principales:\n"
+              << "  --input <archivo>            Procesa imagen real (images/input/<archivo> o ruta completa),\n"
+              << "                               guarda images/output/<nombre>_gpu.png y metricas/gpu/<nombre>_gpu.csv\n"
               << "  --validate                   Bateria de correctitud (Seq vs SIMD, GPU Naive y GPU Tiled)\n"
               << "  --benchmark                  Benchmark completo (512x512, 1920x1080, 3840x2160) + exportacion CSV\n"
               << "  --profile <modo> <W> <H> <N> Bucle limpio para Intel VTune Profiler (sin validacion ni PNGs)\n"
@@ -110,11 +114,12 @@ void print_usage(const char* prog) {
               << "  --warmup <K>                 Iteraciones de warmup en --benchmark/--profile (default: 3)\n"
               << "  --profile-with-transfers     En --profile GPU incluye H2D+D2H en cada iteracion (default: solo kernel)\n"
               << "  --csv <prefijo>              Ruta base para <prefijo>_summary.csv y <prefijo>_raw.csv\n"
-              << "                               (default: bin/benchmark_results)\n"
+              << "                               (default: metricas/gpu/benchmark_gpu)\n"
               << "  --simd-lanes <P>             Valor de P para eficiencia SIMD (default: auto, 8 en AVX2)\n"
-              << "  --variant <naive|tiled|both> Variante GPU en modo rapido (default: both)\n"
-              << "  --runs <N>                   Repeticiones en modo rapido (default: 5)\n"
+              << "  --variant <naive|tiled|both> Variante GPU (default: both)\n"
+              << "  --runs <N>                   Repeticiones en modo rapido/--input (default: 5)\n"
               << "  --save <prefijo>             Guarda PNGs de entrada/salida para 512x512 en modo rapido\n"
+              << "  --no-clean                   No elimina salidas previas de gpu antes de escribir\n"
               << "  --help                       Muestra esta ayuda\n";
 }
 
@@ -201,6 +206,12 @@ bool parse_args(int argc, char** argv, CliOptions& opts) {
             const char* v = need_val(arg);
             if (!v) return false;
             opts.runs = std::stoi(v);
+        } else if (arg == "--input") {
+            const char* v = need_val(arg);
+            if (!v) return false;
+            opts.input_image = v;
+        } else if (arg == "--no-clean") {
+            opts.no_clean = true;
         } else if (arg == "--save") {
             const char* v = need_val(arg);
             if (!v) return false;
@@ -709,6 +720,11 @@ bool run_benchmark_suite(sobel::SobelGpuContext& gpu_ctx, const CliOptions& opts
         std::cout << std::string(124, '-') << "\n";
     }
 
+    if (!opts.no_clean && opts.csv_base.rfind("metricas/gpu/", 0) == 0) {
+        sobel::clean_backend_outputs("gpu");
+    } else {
+        sobel::make_metrics_csv_path("gpu", "dummy");
+    }
     const bool csv_ok = write_benchmark_csvs(opts.csv_base, summary_rows, raw_samples);
     if (!all_exact) {
         std::cerr << "[FAIL] Al menos una variante fallo la comprobacion bit a bit durante --benchmark.\n";
@@ -873,6 +889,98 @@ int main(int argc, char** argv) {
 
         if (opts.run_benchmark) {
             return run_benchmark_suite(gpu_ctx, opts) ? 0 : 1;
+        }
+
+        if (!opts.input_image.empty()) {
+            const std::string in_path = sobel::resolve_input_image_path(opts.input_image);
+            const std::string stem = sobel::image_stem(in_path);
+            const sobel::ImageRGBA input = sobel::load_image(in_path);
+            const int w = input.width;
+            const int h = input.height;
+
+            if (!opts.no_clean) {
+                sobel::clean_backend_outputs("gpu");
+            }
+
+            std::cout << "=== Sobel RGBA32 GPU OpenCL (Imagen Real) ===\n";
+            print_device_details(gpu_ctx.device_info());
+            std::cout << "Entrada : " << in_path << " (" << w << "x" << h << ") | Runs: " << opts.runs << "\n\n";
+
+            // Referencia secuencial y SIMD para speedup y validacion exacta bit a bit
+            sobel::ImageRGBA seq_out(w, h);
+            const auto seq_t0 = std::chrono::steady_clock::now();
+            sobel::sobel_sequential_into(input, seq_out);
+            const auto seq_t1 = std::chrono::steady_clock::now();
+            const double seq_ms = std::chrono::duration<double, std::milli>(seq_t1 - seq_t0).count();
+
+            sobel::ImageRGBA gpu_out(w, h);
+            gpu_ctx.ensure_buffers(w, h);
+
+            const std::string csv_path = sobel::make_metrics_csv_path("gpu", stem + "_gpu.csv");
+            std::ofstream csv(csv_path);
+            if (csv) {
+                csv << "source,resolution,width,height,pixels,device,compute_units,variant,runs,"
+                       "seq_ms,h2d_ms,kernel_ms,d2h_ms,total_ms,speedup_total,speedup_kernel,"
+                       "throughput_kernel_mpx_s,exact_match\n";
+            }
+
+            const auto variants = resolve_variants(opts.variant);
+            bool all_exact = true;
+            for (const sobel::GpuKernelVariant variant : variants) {
+                gpu_ctx.run(input, gpu_out, variant, nullptr);  // Warmup
+                double sum_h2d = 0.0, sum_kernel = 0.0, sum_d2h = 0.0, sum_total = 0.0;
+                for (int r = 0; r < opts.runs; ++r) {
+                    sobel::GpuTimingResult tm;
+                    gpu_ctx.run(input, gpu_out, variant, &tm);
+                    sum_h2d += tm.h2d_ms;
+                    sum_kernel += tm.kernel_ms;
+                    sum_d2h += tm.d2h_ms;
+                    sum_total += tm.total_ms;
+                }
+                const double denom = static_cast<double>(opts.runs);
+                const double avg_h2d = sum_h2d / denom;
+                const double avg_kernel = sum_kernel / denom;
+                const double avg_d2h = sum_d2h / denom;
+                const double avg_total = sum_total / denom;
+
+                const auto diff = sobel::compare_images(seq_out, gpu_out);
+                if (!diff.exact_match()) all_exact = false;
+
+                const double px = static_cast<double>(w) * static_cast<double>(h);
+                const double s_tot = seq_ms / avg_total;
+                const double s_ker = seq_ms / avg_kernel;
+                const double q_ker = (px / (avg_kernel / 1000.0)) / 1e6;
+
+                std::cout << "[" << w << "x" << h << "] "
+                          << std::left << std::setw(10) << sobel::gpu_kernel_variant_name(variant) << std::right
+                          << " | H2D=" << std::fixed << std::setprecision(3) << avg_h2d << " ms"
+                          << " | Kernel=" << avg_kernel << " ms"
+                          << " | D2H=" << avg_d2h << " ms"
+                          << " | Total=" << avg_total << " ms"
+                          << " | S_ker=" << std::setprecision(2) << s_ker << "x"
+                          << " | " << (diff.exact_match() ? "EXACT" : "FAIL") << "\n";
+
+                if (csv) {
+                    csv << stem << "," << w << "x" << h << "," << w << "," << h << ","
+                        << static_cast<std::size_t>(px) << ",\"" << gpu_ctx.device_info().device_name << "\","
+                        << gpu_ctx.device_info().compute_units << ","
+                        << sobel::gpu_kernel_variant_name(variant) << "," << opts.runs << ","
+                        << std::fixed << std::setprecision(6)
+                        << seq_ms << "," << avg_h2d << "," << avg_kernel << "," << avg_d2h << ","
+                        << avg_total << "," << s_tot << "," << s_ker << "," << q_ker << ","
+                        << (diff.exact_match() ? 1 : 0) << "\n";
+                }
+            }
+
+            const std::string out_png = sobel::make_output_image_path(stem, "gpu");
+            if (sobel::save_png(out_png, gpu_out)) {
+                std::cout << "  -> Imagen guardada: " << out_png << "\n";
+            } else {
+                std::cerr << "[ERROR] No se pudo guardar " << out_png << "\n";
+                return 1;
+            }
+            std::cout << "  -> CSV guardado   : " << csv_path << "\n";
+            return all_exact ? 0 : 1;
         }
 
         std::cout << "=== Sobel RGBA32 GPU (OpenCL - Naive uchar4 vs Tiled 18x18) ===\n";
