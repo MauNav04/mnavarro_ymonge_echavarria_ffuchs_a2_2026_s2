@@ -264,7 +264,7 @@ Archivos generados en `proyecto_2\metricas\graficas\`:
 - `02_throughput_y_eficiencia.png` — *Throughput* (`MPix/s`) y eficiencia por ciclo (`px/ciclo`).
 - `03_desglose_io_gpu_vs_fpga.png` — Cuello de botella `H2D` / cómputo / `D2H` (PCIe vs. Virtual JTAG).
 - `04_fpga_perfilado_y_recursos.png` — Recursos reales de Quartus (`ALMs`, `M10K`, `DSPs`, `Fmax`, `MTBF`) + escalabilidad/halo.
-- `resumen_metricas.txt` — Tabla consolidada lista para el informe.
+- `resumen_metricas.txt` — Tabla consolidada lista para el informe (incluye cómputo, total, `MPix/s`, ancho de banda efectivo $B_{\text{eff}}$, *speedup*, eficiencia paralela $E = S/P$ y `px/ciclo`).
 
 *(Si la laptop de pruebas tiene un CPU con frecuencia nominal distinta a 3.8 GHz, pasa `--cpu-ghz` manualmente: `python scripts\plot_metrics.py --root . --cpu-ghz 4.2`.)*
 
@@ -280,11 +280,21 @@ pdflatex -interaction=nonstopmode paper.tex
 pdflatex -interaction=nonstopmode paper.tex
 ```
 
-El PDF final se genera en `proyecto_2\contexto\latex\paper.pdf`.
+El PDF final se genera en [`contexto/latex/paper.pdf`](contexto/latex/paper.pdf).
 
 ---
 
-## 8. Solución de problemas frecuentes en otra laptop Windows
+## 8. Documentación técnica y créditos
+
+- **Módulo FPGA (RTL, ModelSim, Quartus y Virtual JTAG):** [`fpga/README.md`](fpga/README.md)
+- **Especificación del ISA mínimo de 4 bits:** [`contexto/ISA_Sobel_FPGA.md`](contexto/ISA_Sobel_FPGA.md)
+- **Diagramas de bloques de la arquitectura FPGA:** [`contexto/Arquitectura_Bloques_FPGA.md`](contexto/Arquitectura_Bloques_FPGA.md)
+- **Paper IEEE compilado:** [`contexto/latex/paper.pdf`](contexto/latex/paper.pdf)
+- **Referencia Virtual JTAG sugerida por el curso:** [Abner2111/GuiaJtag](https://github.com/Abner2111/GuiaJtag)
+
+---
+
+## 9. Solución de problemas frecuentes en otra laptop Windows
 
 | Síntoma | Causa probable | Solución |
 | :--- | :--- | :--- |
