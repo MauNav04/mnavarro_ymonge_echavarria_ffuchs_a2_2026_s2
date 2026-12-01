@@ -7,11 +7,12 @@ Generador automatico de graficas comparativas estilo IEEE a partir de los CSVs
 en `metricas/{seq,simd,gpu,fpga}/` y los reportes de Quartus en `fpga/output_files/`.
 
 Salidas generadas en `metricas/graficas/` (limpia graficas previas antes de generar):
-  1. 01_comparativa_tiempos_speedup.png  - Tiempo computo vs total (log) y Speedup
-  2. 02_throughput_y_eficiencia.png      - Throughput (MPix/s) y eficiencia por ciclo (px/ciclo)
-  3. 03_desglose_io_gpu_vs_fpga.png      - Desglose porcentual/temporal H2D vs Computo vs D2H
-  4. 04_fpga_perfilado_y_recursos.png    - Recursos Cyclone V (Quartus) + escalabilidad/tiling FPGA
-  5. resumen_metricas.txt                - Tabla consolidada lista para el paper IEEE
+  1. 01_comparativa_tiempos_speedup.png        - Tiempo computo vs total (log) y Speedup
+  2. 02_throughput_y_eficiencia.png            - Throughput (MPix/s) y eficiencia por ciclo (px/ciclo)
+  3. 03_desglose_io_gpu_vs_fpga.png            - Desglose porcentual/temporal H2D vs Computo vs D2H
+  4. 04_fpga_perfilado_y_recursos.png          - Recursos Cyclone V (Quartus) + escalabilidad/tiling FPGA
+  5. 05_eficiencia_paralela_y_ancho_banda.png  - Eficiencia paralela (E = S/P) y ancho de banda efectivo (GB/s)
+  6. resumen_metricas.txt                      - Tabla consolidada lista para el paper IEEE
 """
 
 from __future__ import annotations
@@ -254,6 +255,7 @@ def load_consolidated_metrics(root: Path, cpu_ghz: float) -> dict[str, Any]:
                 source_label = r.get("source", gpu_csv.stem)
                 res_label = r["resolution"]
                 pixels_ref = px
+            cu = int(r.get("compute_units", "0") or 0)
             entries[var] = {
                 "label": "GPU Naive" if var == "gpu_naive" else "GPU Tiled 18x18",
                 "compute_ms": k_ms,
@@ -262,6 +264,8 @@ def load_consolidated_metrics(root: Path, cpu_ghz: float) -> dict[str, Any]:
                 "d2h_ms": d2h,
                 "throughput_mpx_s": q,
                 "px_per_cycle": None,  # En GPU depende de boost clock variable
+                "p_units": cu if cu > 0 else 1,
+                "p_desc": f"{cu} CUs/SMs" if cu > 0 else "N/A",
                 "resolution": r["resolution"],
                 "pixels": px,
                 "exact": r.get("exact_match", "1") == "1",
@@ -325,7 +329,7 @@ def load_consolidated_metrics(root: Path, cpu_ghz: float) -> dict[str, Any]:
                 res_label = chosen["resolution"]
                 pixels_ref = chosen["pixels"]
 
-    # Calcular speedup consistente para cada entrada (usando su propia referencia seq si la resolucion difiere)
+    # Calcular speedup, eficiencia paralela (E = S/P) y ancho de banda efectivo (8 B/px: 4B lectura + 4B escritura)
     seq_ref_ms = entries["seq"]["compute_ms"] if "seq" in entries else None
     for key, e in entries.items():
         if key == "fpga" and e["resolution"] != res_label and "seq_ms_ref" in e:
@@ -336,6 +340,20 @@ def load_consolidated_metrics(root: Path, cpu_ghz: float) -> dict[str, Any]:
             base_ms = e["compute_ms"]
         e["speedup_compute"] = base_ms / e["compute_ms"] if e["compute_ms"] > 0 else 0.0
         e["speedup_total"] = base_ms / e["total_ms"] if e["total_ms"] > 0 else 0.0
+        e["bw_eff_gb_s"] = (8.0 * e["pixels"]) / (e["compute_ms"] * 1e6) if e["compute_ms"] > 0 else 0.0
+        if key == "seq":
+            e["p_units"] = 1
+            e["p_desc"] = "1 hilo"
+        elif key == "simd":
+            e["p_units"] = 16
+            e["p_desc"] = "16 lanes int16"
+        elif key == "fpga":
+            e["p_units"] = 4
+            e["p_desc"] = "4 lanes HW"
+        p = max(int(e.get("p_units", 1)), 1)
+        e["eff_compute"] = e["speedup_compute"] / float(p)
+        e["eff_total"] = e["speedup_total"] / float(p)
+        e["eff_pipe"] = (e["px_per_cycle"] / 4.0) if key == "fpga" and e.get("px_per_cycle") is not None else None
 
     return {
         "entries": entries,
@@ -668,28 +686,122 @@ def plot_fpga_profiling(data: dict[str, Any], qinfo: dict[str, Any], out_dir: Pa
     return out_path
 
 
+def plot_efficiency_and_bandwidth(data: dict[str, Any], out_dir: Path) -> Path:
+    entries = data["entries"]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.6))
+
+    # Panel A: Eficiencia paralela E = S / P [%] para arquitecturas con P homogeneo comparable
+    eff_labels: list[str] = []
+    eff_vals: list[float] = []
+    eff_colors: list[str] = []
+
+    if "seq" in entries:
+        eff_labels.append("CPU Seq\n($P{=}1$ hilo)")
+        eff_vals.append(entries["seq"]["eff_compute"] * 100.0)
+        eff_colors.append(COLORS["seq"])
+    if "simd" in entries:
+        eff_labels.append("CPU AVX2\n($P{=}16$ lanes)")
+        eff_vals.append(entries["simd"]["eff_compute"] * 100.0)
+        eff_colors.append(COLORS["simd"])
+    if "fpga" in entries:
+        eff_labels.append("FPGA $E_{hw}$\n($S_{hw}/4$)")
+        eff_vals.append(entries["fpga"]["eff_compute"] * 100.0)
+        eff_colors.append(COLORS["fpga"])
+        if entries["fpga"].get("eff_pipe") is not None:
+            eff_labels.append("FPGA $E_{pipe}$\n(px/cyc / 4)")
+            eff_vals.append(entries["fpga"]["eff_pipe"] * 100.0)
+            eff_colors.append("#52B788")
+
+    x1 = np.arange(len(eff_labels))
+    b1 = ax1.bar(x1, eff_vals, width=0.52, color=eff_colors, edgecolor="black", linewidth=0.7)
+    ax1.axhline(100.0, color="#BF616A", linestyle="--", linewidth=1.0, label="Eficiencia ideal (100%)")
+    ax1.set_xticks(x1)
+    ax1.set_xticklabels(eff_labels)
+    ax1.set_ylabel("Eficiencia paralela $E = S / P$ [%]")
+    ax1.set_title("(a) Eficiencia Paralela y Aprovechamiento de Pipeline")
+    ax1.set_ylim(0, max(eff_vals + [105.0]) * 1.32)
+    ax1.legend(loc="upper right", fontsize=8)
+    annotate_bars(ax1, b1, fmt="{:.1f}%", is_log=False)
+
+    gpu_notes: list[str] = []
+    if "gpu_naive" in entries:
+        g = entries["gpu_naive"]
+        gpu_notes.append(f"GPU Naive ({g['p_desc']}): {g['eff_compute']:.2f}x/SM")
+    if "gpu_tiled" in entries:
+        g = entries["gpu_tiled"]
+        gpu_notes.append(f"GPU Tiled ({g['p_desc']}): {g['eff_compute']:.2f}x/SM")
+    if gpu_notes:
+        ax1.text(
+            0.03,
+            0.96,
+            "Referencia GPU ($S_{kernel}/P$):\n" + "\n".join(gpu_notes),
+            transform=ax1.transAxes,
+            ha="left",
+            va="top",
+            fontsize=7.8,
+            bbox=dict(boxstyle="round,pad=0.32", facecolor="#FFF8EB", edgecolor="#F18F01"),
+        )
+
+    # Panel B: Ancho de banda efectivo de memoria B_eff = 8*W*H / T_comp [GB/s]
+    order = [k for k in ("seq", "simd", "gpu_naive", "gpu_tiled", "fpga") if k in entries]
+    bw_labels = [entries[k]["label"] for k in order]
+    bw_vals = [entries[k]["bw_eff_gb_s"] for k in order]
+    bw_colors = [COLORS[k] for k in order]
+    x2 = np.arange(len(order))
+
+    b2 = ax2.bar(x2, bw_vals, width=0.56, color=bw_colors, edgecolor="black", linewidth=0.7)
+    ax2.set_yscale("log")
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(bw_labels, rotation=12, ha="right")
+    ax2.set_ylabel("Ancho de banda efectivo $B_{eff}$ [GB/s] (log)")
+    ax2.set_title("(b) Ancho de Banda Efectivo de Memoria (8 B/píxel)")
+    ax2.set_ylim(bottom=max(0.2, min(bw_vals) * 0.45), top=max(bw_vals + [450.0]) * 3.2)
+    if "gpu_naive" in entries and entries["gpu_naive"]["bw_eff_gb_s"] > 50.0:
+        ax2.axhline(448.0, color="#C73E1D", linestyle="--", linewidth=1.0, label="Pico teórico GDDR6 RTX 3070 (448 GB/s)")
+        ax2.legend(loc="upper left", fontsize=8)
+    annotate_bars(ax2, b2, fmt=lambda v: f"{v:.1f}" if v >= 10.0 else f"{v:.2f}", dy_factor=1.06, is_log=True)
+
+    fig.suptitle(f"Sobel RGBA32 — Eficiencia Paralela ($E = S/P$) y Ancho de Banda Efectivo ({data['source']})", fontweight="bold")
+    fig.tight_layout()
+    out_path = out_dir / "05_eficiencia_paralela_y_ancho_banda.png"
+    fig.savefig(out_path, bbox_inches="tight")
+    plt.close(fig)
+    return out_path
+
+
 def write_summary_table(data: dict[str, Any], qinfo: dict[str, Any], out_dir: Path) -> Path:
     lines: list[str] = []
-    lines.append("========================================================================================")
+    lines.append("================================================================================================================")
     lines.append(f" RESUMEN CONSOLIDADO DE METRICAS — SOBEL RGBA32 ({data['source']} | {data['resolution']})")
-    lines.append("========================================================================================")
+    lines.append("================================================================================================================")
     lines.append("Fuentes CSV leidas:")
     for k, v in data["files"].items():
         lines.append(f"  - {k:<5}: {v or '(no disponible)'}")
     lines.append("")
-    lines.append(f"{'Arquitectura':<20} {'Resolucion':<11} {'Computo(ms)':>12} {'Total(ms)':>12} {'Q(MPix/s)':>11} {'S_comp':>9} {'px/ciclo':>9} {'Match':>7}")
-    lines.append("-" * 96)
+    lines.append(
+        f"{'Arquitectura':<21} {'Computo(ms)':>11} {'Total(ms)':>11} {'Q(MPix/s)':>10} "
+        f"{'B_eff(GB/s)':>11} {'S_comp':>8} {'P':>14} {'E=S/P':>8} {'px/cyc':>7} {'Match':>6}"
+    )
+    lines.append("-" * 114)
     for k in ("seq", "simd", "gpu_naive", "gpu_tiled", "fpga"):
         if k not in data["entries"]:
             continue
         e = data["entries"][k]
         lbl = e["label"].replace("\n", " ")
         ppc = f"{e['px_per_cycle']:.2f}" if e.get("px_per_cycle") is not None else "N/A"
+        eff_str = f"{e['eff_compute']*100.0:6.1f}%" if k != "gpu_naive" and k != "gpu_tiled" else f"{e['eff_compute']:5.2f}x/CU"
         lines.append(
-            f"{lbl:<20} {e['resolution']:<11} {e['compute_ms']:12.4f} {e['total_ms']:12.3f} "
-            f"{e['throughput_mpx_s']:11.1f} {e['speedup_compute']:8.2f}x {ppc:>9} "
-            f"{'EXACT' if e['exact'] else 'FAIL':>7}"
+            f"{lbl:<21} {e['compute_ms']:11.4f} {e['total_ms']:11.3f} "
+            f"{e['throughput_mpx_s']:10.1f} {e['bw_eff_gb_s']:11.2f} {e['speedup_compute']:7.2f}x "
+            f"{e['p_desc']:>14} {eff_str:>8} {ppc:>7} {'EXACT' if e['exact'] else 'FAIL':>6}"
         )
+    if "fpga" in data["entries"] and data["entries"]["fpga"].get("eff_pipe") is not None:
+        fp = data["entries"]["fpga"]
+        lines.append(
+            f"  Nota FPGA: Eficiencia de pipeline 4-Lane = {fp['px_per_cycle']:.2f}/4.00 = {fp['eff_pipe']*100.0:.1f}% "
+            f"| E_hw = S_hw/4 = {fp['eff_compute']*100.0:.1f}%."
+        )
+    lines.append("  Nota GPU : En OpenCL, S_kernel/P reporta aceleracion equivalente por Compute Unit (SM) frente a 1 hilo CPU.")
     lines.append("")
     lines.append("Recursos FPGA (Quartus Prime 20.1.1 — Cyclone V 5CSEMA5F31C6):")
     lines.append(f"  - ALMs       : {qinfo['alms_used']:,} / {qinfo['alms_total']:,} ({qinfo['alms_pct']:.2f}%)")
@@ -731,6 +843,7 @@ def main() -> int:
         plot_throughput_and_ipc(data, out_dir, args.cpu_ghz),
         plot_io_breakdown(data, out_dir),
         plot_fpga_profiling(data, qinfo, out_dir),
+        plot_efficiency_and_bandwidth(data, out_dir),
         write_summary_table(data, qinfo, out_dir),
     ]
 
