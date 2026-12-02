@@ -42,10 +42,6 @@ proyecto_2/
 ├── scripts/
 │   ├── plot_metrics.py      # Generador automático de gráficas IEEE desde metricas/ + Quartus
 │   └── clean_artifacts.cmake# Limpieza global de images/output/ y metricas/
-└── contexto/
-    ├── ISA_Sobel_FPGA.md    # Especificación del ISA de 4 bits
-    ├── Arquitectura_Bloques_FPGA.md
-    └── latex/               # Paper IEEE (paper.tex y paper.pdf)
 ```
 
 ---
@@ -273,11 +269,12 @@ Archivos generados en `proyecto_2\metricas\graficas\`:
 
 ## 7. Documentación técnica y créditos
 
-- **Módulo FPGA (RTL, ModelSim, Quartus y Virtual JTAG):** [`fpga/README.md`](fpga/README.md)
-- **Especificación del ISA mínimo de 4 bits:** [`contexto/ISA_Sobel_FPGA.md`](contexto/ISA_Sobel_FPGA.md)
-- **Diagramas de bloques de la arquitectura FPGA:** [`contexto/Arquitectura_Bloques_FPGA.md`](contexto/Arquitectura_Bloques_FPGA.md)
-- **Paper IEEE compilado:** [`contexto/latex/paper.pdf`](contexto/latex/paper.pdf)
+- **Módulo FPGA (RTL, datapath, ISA de 4 bits, ModelSim, Quartus y Virtual JTAG):** [`fpga/README.md`](fpga/README.md)
+- **Especificación del ISA mínimo de 4 bits:** [`fpga/README.md#2-conjunto-de-instrucciones-mínimo-isa-de-4-bits`](fpga/README.md#2-conjunto-de-instrucciones-mínimo-isa-de-4-bits)
+- **Diagrama del datapath del acelerador FPGA 4-Lane:** [`fpga/images/fpga_datapath.png`](fpga/images/fpga_datapath.png)
 - **Referencia Virtual JTAG sugerida por el curso:** [Abner2111/GuiaJtag](https://github.com/Abner2111/GuiaJtag)
+
+![Diagrama del datapath del acelerador FPGA Sobel 4-Lane](fpga/images/fpga_datapath.png)
 
 ---
 

@@ -8,6 +8,8 @@ Procesa imágenes reales en formato `RGBA32` *little-endian* (`[R, G, B, A]`) a 
 
 ## 1. Arquitectura de módulos (`rtl/`)
 
+![Diagrama del datapath del acelerador FPGA Sobel 4-Lane](images/fpga_datapath.png)
+
 | Archivo | Función dentro del acelerador |
 | :--- | :--- |
 | `rtl/sobel_isa_pkg.sv` | Define los 7 opcodes del ISA de 4 bits, estados de la FSM (`ST_IDLE`, `ST_CONFIGURED`, `ST_RUN`, `ST_DONE`, `ST_ERROR`), bits de estado y constantes de 4 carriles / BRAM. |
@@ -27,17 +29,31 @@ Procesa imágenes reales en formato `RGBA32` *little-endian* (`[R, G, B, A]`) a 
 
 ## 2. Conjunto de Instrucciones Mínimo (ISA de 4 bits)
 
-Especificación completa en [`../contexto/ISA_Sobel_FPGA.md`](../contexto/ISA_Sobel_FPGA.md) y diagramas de bloque en [`../contexto/Arquitectura_Bloques_FPGA.md`](../contexto/Arquitectura_Bloques_FPGA.md).
+Interfaz de control y transferencia basada en **Virtual JTAG (`sld_virtual_jtag`)** para el acelerador **DLP de 4 *lanes* en paralelo** sobre **Terasic DE1-SoC (Cyclone V)**:
 
-| Opcode (`IR[3:0]`) | Instrucción | Longitud `DR` | Campos y función |
-| :---: | :--- | :---: | :--- |
-| `4'h0` | `ISA_NOP` | `1 bit` | *Bypass*; mantiene la FSM sin cambios. |
-| `4'h1` | `ISA_CONFIG` | `32 bits` | `[31:16]=width`, `[15:0]=height`; reinicia `wr_ptr = rd_ptr = 0`. |
-| `4'h2` | `ISA_START` | `1 bit` | Disparo en `v_udr`; limpia datapath/contador e inicia `ST_RUN`. |
-| `4'h3` | `ISA_STATUS` | `64 bits` | `[63:32]=status_reg`, `[31:0]=cycle_count` (lectura atómica). |
-| `4'h4` | `ISA_WRITE_DATA` | `128 bits` | Escribe `{px3, px2, px1, px0}` en `BRAM_IN[wr_ptr++]`. |
-| `4'h5` | `ISA_READ_DATA` | `128 bits` | Lee `{px3, px2, px1, px0}` desde `BRAM_OUT[rd_ptr++]`. |
-| `4'hF` | `ISA_RESET` | `1 bit` | Reinicio por software de FSM, punteros y contadores. |
+- **`IR` (*Instruction Register*):** 4 bits fijos (opcode de la instrucción).
+- **`DR` (*Data Register*):** Longitud variable según la instrucción (`1`, `32`, `64` o `128` bits).
+- **Formato de píxel (`RGBA32` *little-endian*):** `px[7:0] = R`, `px[15:8] = G`, `px[23:16] = B`, `px[31:24] = A` (en salida siempre `8'hFF = 255`).
+
+| Opcode (`IR[3:0]`) | Instrucción | Longitud `DR` | Campos en `DR` | Descripción |
+| :---: | :--- | :---: | :--- | :--- |
+| `4'b0000` (`4'h0`) | **`ISA_NOP`** | `1 bit` | `DR[0]` (*bypass*) | Sin operación. Deja el TAP JTAG en reposo sin modificar registros ni el estado de la FSM. |
+| `4'b0001` (`4'h1`) | **`ISA_CONFIG`** | `32 bits` | `DR[31:16] = width`<br>`DR[15:0] = height` | Carga ancho y alto del *tile*/frame en `sobel_control_fsm`, reinicia `wr_ptr = rd_ptr = 0` y pasa a `ST_CONFIGURED` (o `ST_ERROR` si `width == 0`, `height == 0` o excede BRAM). |
+| `4'b0010` (`4'h2`) | **`ISA_START`** | `1 bit` | Disparo en `v_udr` | Limpia datapath y `cycle_counter`, pasa la FSM a `ST_RUN` e inicia el procesamiento en paralelo de los 4 *lanes* desde `BRAM_IN` hacia `BRAM_OUT`. |
+| `4'b0011` (`4'h3`) | **`ISA_STATUS`** | `64 bits` | `DR[63:32] = status_reg`<br>`DR[31:0] = cycle_count` | Solo lectura (FPGA → PC). Captura atómicamente el estado de la FSM (`IDLE`, `CONFIGURED`, `BUSY`, `DONE`, `ERROR`) junto con el conteo exacto de ciclos sin sesgos de JTAG. |
+| `4'b0100` (`4'h4`) | **`ISA_WRITE_DATA`** | `128 bits` | `DR[127:96] = px3`<br>`DR[95:64] = px2`<br>`DR[63:32] = px1`<br>`DR[31:0] = px0` | Escritura (PC → FPGA). Envía 4 píxeles `RGBA32` empaquetados hacia `BRAM_IN[wr_ptr]` y auto-incrementa `wr_ptr++`. |
+| `4'b0101` (`4'h5`) | **`ISA_READ_DATA`** | `128 bits` | `DR[127:96] = px3`<br>`DR[95:64] = px2`<br>`DR[63:32] = px1`<br>`DR[31:0] = px0` | Solo lectura (FPGA → PC). Extrae 4 píxeles `RGBA32` procesados desde `BRAM_OUT[rd_ptr]` y auto-incrementa `rd_ptr++`. |
+| `4'b1111` (`4'hF`) | **`ISA_RESET`** | `1 bit` | Disparo en `v_udr` | Reinicio por software de la FSM a `ST_IDLE`, contadores de ciclos/píxeles y punteros de memoria (`wr_ptr`, `rd_ptr`). |
+
+### Flujo típico de ejecución (Host → FPGA)
+
+1. `ISA_RESET` (opcional al inicio) → lleva el acelerador a `ST_IDLE`.
+2. `ISA_CONFIG` → fija `(width, height)` y resetea `wr_ptr = 0`, `rd_ptr = 0`.
+3. `N × ISA_WRITE_DATA` → carga los píxeles de entrada en palabras de 128 bits (4 píxeles por transacción) con `cycle_counter` apagado.
+4. `ISA_START` → dispara el cómputo interno en BRAM a 100 MHz (`ST_RUN`).
+5. `ISA_STATUS` (en *polling*) → espera hasta que `status_reg` indique `DONE` y recoge `cycle_count`.
+6. `N × ISA_READ_DATA` → descarga la imagen procesada para validación bit a bit (`max |O_seq - O_fpga| = 0`).
+7. `ISA_NOP` → deja el enlace JTAG en *bypass*.
 
 ---
 
