@@ -31,5 +31,4 @@ Este repositorio aloja el código fuente, pruebas automatizadas, métricas de pe
 * **Proyecto 2 (Data-Level Parallelism / Windows + DE1-SoC):**
   * Guía de compilación, pruebas CMake/Quartus y solución de problemas: [`proyecto_2/README.md`](proyecto_2/README.md)
   * Arquitectura RTL, simulación ModelSim y programación DE1-SoC: [`proyecto_2/fpga/README.md`](proyecto_2/fpga/README.md)
-  * Especificación del ISA mínimo de 4 bits: [`proyecto_2/contexto/ISA_Sobel_FPGA.md`](proyecto_2/contexto/ISA_Sobel_FPGA.md)
-  * Artículo técnico en formato IEEE (PDF): [`proyecto_2/contexto/latex/paper.pdf`](proyecto_2/contexto/latex/paper.pdf)
+ 
