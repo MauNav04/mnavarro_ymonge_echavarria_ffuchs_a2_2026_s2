@@ -271,21 +271,7 @@ Archivos generados en `proyecto_2\metricas\graficas\`:
 
 ---
 
-## 7. Compilación del paper IEEE (LaTeX)
-
-Requiere TeX Live / MiKTeX (`pdflatex`). Desde `proyecto_2\contexto\latex\`:
-
-```powershell
-cd proyecto_2\contexto\latex
-pdflatex -interaction=nonstopmode paper.tex
-pdflatex -interaction=nonstopmode paper.tex
-```
-
-El PDF final se genera en [`contexto/latex/paper.pdf`](contexto/latex/paper.pdf).
-
----
-
-## 8. Documentación técnica y créditos
+## 7. Documentación técnica y créditos
 
 - **Módulo FPGA (RTL, ModelSim, Quartus y Virtual JTAG):** [`fpga/README.md`](fpga/README.md)
 - **Especificación del ISA mínimo de 4 bits:** [`contexto/ISA_Sobel_FPGA.md`](contexto/ISA_Sobel_FPGA.md)
@@ -295,7 +281,7 @@ El PDF final se genera en [`contexto/latex/paper.pdf`](contexto/latex/paper.pdf)
 
 ---
 
-## 9. Solución de problemas frecuentes en otra laptop Windows
+## 8. Solución de problemas frecuentes en otra laptop Windows
 
 | Síntoma | Causa probable | Solución |
 | :--- | :--- | :--- |
