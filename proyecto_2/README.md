@@ -38,7 +38,7 @@ proyecto_2/
 │   └── output/              # Salidas etiquetadas (<nombre>_{seq,simd,gpu,fpga}.png)
 ├── metricas/
 │   ├── seq/ simd/ gpu/ fpga/# CSVs generados por arquitectura
-│   └── graficas/            # 4 gráficas IEEE (.png) + resumen_metricas.txt
+│   └── graficas/            # 5 gráficas IEEE (.png) + resumen_metricas.txt
 ├── scripts/
 │   ├── plot_metrics.py      # Generador automático de gráficas IEEE desde metricas/ + Quartus
 │   └── clean_artifacts.cmake# Limpieza global de images/output/ y metricas/
@@ -253,7 +253,7 @@ También puedes invocar los binarios directamente con opciones avanzadas (por ej
 
 ## 6. Generación automática de gráficas IEEE
 
-Una vez ejecutados los backends deseados, genera las 4 gráficas y la tabla consolidada en `metricas/graficas/` (limpia automáticamente gráficas anteriores):
+Una vez ejecutados los backends deseados, genera las 5 gráficas y la tabla consolidada en `metricas/graficas/` (limpia automáticamente gráficas anteriores):
 
 ```powershell
 cmake --build build --target plot_metrics
@@ -264,6 +264,7 @@ Archivos generados en `proyecto_2\metricas\graficas\`:
 - `02_throughput_y_eficiencia.png` — *Throughput* (`MPix/s`) y eficiencia por ciclo (`px/ciclo`).
 - `03_desglose_io_gpu_vs_fpga.png` — Cuello de botella `H2D` / cómputo / `D2H` (PCIe vs. Virtual JTAG).
 - `04_fpga_perfilado_y_recursos.png` — Recursos reales de Quartus (`ALMs`, `M10K`, `DSPs`, `Fmax`, `MTBF`) + escalabilidad/halo.
+- `05_eficiencia_paralela_y_ancho_banda.png` — Eficiencia paralela ($E = S/P$) y ancho de banda efectivo ($B_{\text{eff}}$ frente al pico GDDR6).
 - `resumen_metricas.txt` — Tabla consolidada lista para el informe (incluye cómputo, total, `MPix/s`, ancho de banda efectivo $B_{\text{eff}}$, *speedup*, eficiencia paralela $E = S/P$ y `px/ciclo`).
 
 *(Si la laptop de pruebas tiene un CPU con frecuencia nominal distinta a 3.8 GHz, pasa `--cpu-ghz` manualmente: `python scripts\plot_metrics.py --root . --cpu-ghz 4.2`.)*
