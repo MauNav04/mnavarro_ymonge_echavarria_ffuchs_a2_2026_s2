@@ -1,0 +1,3 @@
+source,resolution,width,height,pixels,device,compute_units,variant,runs,seq_ms,h2d_ms,kernel_ms,d2h_ms,total_ms,speedup_total,speedup_kernel,throughput_kernel_mpx_s,exact_match
+gtr_HQ,3240x2160,3240,2160,6998400,"NVIDIA GeForce RTX 3070",46,gpu_naive,5,57.097200,2.521178,0.185754,2.746221,5.770600,9.894500,307.381391,37675.716648,1
+gtr_HQ,3240x2160,3240,2160,6998400,"NVIDIA GeForce RTX 3070",46,gpu_tiled,5,57.097200,3.011386,0.205210,3.185715,6.787600,8.411987,278.238445,34103.667665,1

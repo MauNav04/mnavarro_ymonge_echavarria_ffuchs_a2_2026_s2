@@ -1,0 +1,2 @@
+source,resolution,width,height,pixels,variant,warmup,runs,mean_ms,min_ms,std_ms,throughput_mpx_s,checksum_fnv1a
+gtr_HQ,3240x2160,3240,2160,6998400,seq,1,5,61.298060,57.973700,5.298649,114.170008,0x3660f6ad16b94cde

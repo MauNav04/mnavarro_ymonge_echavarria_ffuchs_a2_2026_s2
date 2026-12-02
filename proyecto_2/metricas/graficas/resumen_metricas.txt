@@ -1,0 +1,25 @@
+================================================================================================================
+ RESUMEN CONSOLIDADO DE METRICAS — SOBEL RGBA32 (gtr_HQ | 3240x2160)
+================================================================================================================
+Fuentes CSV leidas:
+  - seq  : C:\mnavarro_ymonge_echavarria_ffuchs_a2_2026_s2\proyecto_2\metricas\seq\gtr_HQ_seq.csv
+  - simd : C:\mnavarro_ymonge_echavarria_ffuchs_a2_2026_s2\proyecto_2\metricas\simd\gtr_HQ_simd.csv
+  - gpu  : C:\mnavarro_ymonge_echavarria_ffuchs_a2_2026_s2\proyecto_2\metricas\gpu\gtr_HQ_gpu.csv
+  - fpga : C:\mnavarro_ymonge_echavarria_ffuchs_a2_2026_s2\proyecto_2\metricas\fpga\gtr_HQ_fpga.csv
+
+Arquitectura          Computo(ms)   Total(ms)  Q(MPix/s) B_eff(GB/s)   S_comp              P    E=S/P  px/cyc  Match
+------------------------------------------------------------------------------------------------------------------
+CPU Secuencial            61.2981      61.298      114.2        0.91    1.00x         1 hilo   100.0%    0.03  EXACT
+CPU SIMD (AVX2)            5.4063       5.406     1294.5       10.36   11.34x 16 lanes int16    70.9%    0.34  EXACT
+GPU Naive                  0.1858       5.771    37675.7      301.41  330.00x     46 CUs/SMs  7.17x/CU     N/A  EXACT
+GPU Tiled 18x18            0.2052       6.788    34103.7      272.83  298.71x     46 CUs/SMs  6.49x/CU     N/A  EXACT
+FPGA 4-Lane (100 MHz)     24.0813  640610.298      290.6        2.32    2.55x     4 lanes HW    63.6%    2.91  EXACT
+  Nota FPGA: Eficiencia de pipeline 4-Lane = 2.91/4.00 = 72.7% | E_hw = S_hw/4 = 63.6%.
+  Nota GPU : En OpenCL, S_kernel/P reporta aceleracion equivalente por Compute Unit (SM) frente a 1 hilo CPU.
+
+Recursos FPGA (Quartus Prime 20.1.1 — Cyclone V 5CSEMA5F31C6):
+  - ALMs       : 1,293 / 32,070 (4.03%)
+  - Registros  : 2,061
+  - M10K BRAM  : 244 / 397 (61.46%) | 2,019,328 bits (49.67%)
+  - DSP Blocks : 1 / 87 (1.15%) (0 DSPs en los 4 nucleos Sobel)
+  - PLL        : 1 / 6 (50 -> 100 MHz) | Fmax = 105.3 MHz | Slack = +0.505 ns

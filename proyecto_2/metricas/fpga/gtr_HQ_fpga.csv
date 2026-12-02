@@ -1,0 +1,2 @@
+source,resolution,width,height,pixels,tiles,clock_mhz,seq_ms,simd_ms,fpga_compute_ms,fpga_h2d_ms,fpga_d2h_ms,fpga_total_ms,fpga_cycles,speedup_hw_vs_seq,throughput_hw_mpx_s,efficiency_hw_4lane,exact_match
+gtr_HQ,3240x2160,3240,2160,6998400,270,100,54.233267,5.249200,24.081280,5200.633000,461909.563000,640610.297600,2408128,2.252092,290.615781,0.563023,1
